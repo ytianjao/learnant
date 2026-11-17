@@ -1,0 +1,46 @@
+{
+  "agentMode": "auto",
+  "toolPermission": "proceed-in-sandbox",
+  "artifactReviewPolicy": "asks-for-review",
+  "enableTerminalSandbox": true,
+  "allowNonWorkspaceAccess": false,
+  "colorScheme": "tokyo night",
+  "verbosity": "high",
+  "notifications": true,
+  "showTips": false,
+  "permissions": {
+    "allow": [
+      "read_file(*)",
+      "write_file(docs/)",
+      "write_file(.state/)",
+      "write_file(.agents/rules/)",
+      "command(python3 .agents/skills/capture-pitfall/scripts/record_pitfall.py)",
+      "command(python .agents/skills/capture-pitfall/scripts/record_pitfall.py)",
+      "command(node ./scripts/harness-hooks.mjs)",
+      "command(git status)",
+      "command(git diff)",
+      "command(git log)",
+      "command(git add)",
+      "command(git commit)"
+    ],
+    "ask": [
+      "command(git push)",
+      "read_url(*)",
+      "execute_url(*)"
+    ],
+    "deny": [
+      "command(rm -rf)",
+      "command(sudo)",
+      "command(git reset --hard)",
+      "write_file(.git/)",
+      "write_file(scripts/harness-hooks.mjs)"
+    ]
+  },
+  "statusLine": {
+    "type": "command",
+    "command": "d:/code/learnant/scripts/statusline.sh",
+    "enabled": true,
+    "padding": 0,
+    "stack_with_default": false
+  }
+}
