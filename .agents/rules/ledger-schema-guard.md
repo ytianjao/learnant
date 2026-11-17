@@ -7,7 +7,7 @@ description: Activated whenever reading or modifying the mastery state machine l
 # State Ledger & Pitfall Schema Guard (`ledger-schema-guard.md`)
 
 ## 1. `.state/mastery_ledger.json` Structural & Transition Invariants
-Whenever modifying `.state/mastery_ledger.json`, you MUST preserve all 12 curriculum entries (`A-01`..`A-06` and `G-01`..`G-06`) and enforce the following invariants:
+Whenever modifying `.state/mastery_ledger.json`, you MUST preserve all 16 curriculum entries (`A-01`..`A-06`, `H-01`..`H-02`, `G-01`..`G-06`, and `C-01`..`C-02`) and enforce the following invariants:
 1. **Valid States Only**: Each module's `state` MUST be one of `"UNSEEN"`, `"EXPLAINED"`, `"PROBING"`, `"PITFALL_LOGGED"`, or `"MASTERED"`.
 2. **Hard `MASTERED` Precondition (Enforced by `PreToolUse` Hook)**:
    - A module CANNOT transition to `"MASTERED"` unless `quiz_score >= 85` (numeric integer `85..100`) AND `verification_evidence` is a non-empty string of at least `15` characters summarizing the exact mathematical derivation and failure-mode proof completed by the candidate.

@@ -229,11 +229,11 @@ function handleStop(payload) {
   const ledger = loadLedger(rootDir);
   if (!ledger) return { decision: 'allow' };
 
-  // Avoid infinite continuation loops: cap automatic Stop continuations at 2 per turn sequence
+  // Avoid infinite continuation loops: cap automatic Stop continuations at 1 per turn sequence
   const execNum = Number(payload.executionNum ?? 0);
   const reason = payload.terminationReason || 'NO_TOOL_CALL';
   const isNormalModelStop = reason === 'NO_TOOL_CALL' || reason === 'model_stop';
-  if (execNum >= 2 || payload.continuationActive === true || !isNormalModelStop) {
+  if (execNum >= 1 || payload.continuationActive === true || !isNormalModelStop) {
     return { decision: 'allow' };
   }
 

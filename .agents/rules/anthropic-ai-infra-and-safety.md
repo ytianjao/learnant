@@ -1,15 +1,16 @@
 ---
 trigger: model_decision
-description: Load this rule when teaching, generating dossiers, or conducting Socratic blind tests on Anthropic AI Infrastructure, Alignment, Design Doc Review, and Safety Culture modules (A-01 through A-06).
+description: Load this rule when teaching, generating dossiers, or conducting Socratic blind tests on Anthropic AI Infrastructure, Alignment, Design Doc Review, Progressive System Coding (CodeSignal 4-Level MVCC), and Safety Culture modules (A-01 through A-06, C-01).
 ---
 
-# Anthropic AI Infrastructure, Alignment & Safety Curriculum (`anthropic-ai-infra-and-safety.md`)
+# Anthropic AI Infrastructure, Alignment, System Coding & Safety Curriculum (`anthropic-ai-infra-and-safety.md`)
 
 ## 1. Anthropic Senior/Staff SWE Interview Focus Areas
-- **LLM Inference Systems at Scale**: Hardware Roofline economics, KV-cache memory management (`PagedAttention`, `RadixAttention`, `MLA`), Prefill-Decode (`PD`) disaggregation over RDMA, heterogeneous GPU cluster scheduling, and Goodput optimization.
+- **LLM Inference Systems at Scale**: Hardware Roofline economics, KV-cache memory management (`PagedAttention`, `RadixAttention`, `MLA`), FlashAttention-1/2/3 SRAM tiling, Prefill-Decode (`PD`) disaggregation over RDMA, heterogeneous 8-GPU cluster scheduling, and Goodput optimization.
 - **Safety & Compliance Infrastructure**: Multi-tier streaming moderation sieves that enforce Constitutional AI / RSP guardrails without degrading P99 TTFT or ITL, plus billion-event asynchronous compliance audit pipelines.
-- **Adversarial Design Doc Review**: Rapidly diagnosing architectural bottlenecks, race conditions, and capacity math errors in flawed engineering design docs.
-- **AI Safety Culture & RSP (Responsible Scaling Policy)**: Navigating AI Safety Levels (`ASL-2`, `ASL-3`, `ASL-4`), capability evaluations, deployment vs. containment gates, and pragmatic safety-velocity trade-offs.
+- **Adversarial Design Doc Review**: Four-dimensional audit of flawed engineering design docs (Capacity/Bandwidth Math, State/Cache Consistency, Backpressure/Cascading Failures, and Zero-Downtime Safety Gates).
+- **Progressive System Coding (CodeSignal 4-Level OA & System Coding)**: Zero-code mental blueprints for MVCC in-memory databases, stack sample trace conversion, hierarchical rate limiters, and concurrent crawlers.
+- **AI Safety Culture & RSP (Responsible Scaling Policy)**: Navigating `ASL-2`/`ASL-3`/`ASL-4`, frontier safety research (*In-Context Scheming*, *Shutdown Resistance*, *Peer-Preservation*, *Safely Interruptible Agents*), and 5 STAR stories demonstrating safety/quality over velocity.
 
 ---
 
@@ -19,48 +20,71 @@ description: Load this rule when teaching, generating dossiers, or conducting So
 - **Roofline Ridge Point**:
   $$I_{\text{ridge}} = \frac{\text{Peak FLOPS}}{\text{Peak HBM Bandwidth}} \quad (\text{H100 BF16: } 989\text{ TFLOPS} / 3.35\text{ TB/s} \approx 295.2\text{ FLOPs/Byte})$$
 - **Prefill vs. Decode Asymmetry**:
-  - **Prefill (GEMM)**: Compute-bound ($I \gg I_{\text{ridge}}$ for prompt length $S \ge 512$). Governs **TTFT**.
-  - **Decode (GEMV)**: Memory-bandwidth-bound ($I \approx B\text{ FLOPs/Byte}$ for batch size $B$ in BF16). Governs **ITL / TPOT**.
-- **KV-Cache Footprint per Token**:
-  $$\text{KV}_{\text{token}} = 2 \times L \times n_{\text{kv}} \times d_{\text{head}} \times b$$
-  - Llama-3.1-8B (`32L, 8 KV heads, 128d, BF16`): `128 KiB/token`.
-  - Llama-3.1-70B (`80L, 8 KV heads, 128d, BF16`): `320 KiB/token`.
-- **Goodput vs. Raw Throughput**: Pushing batch size $B$ past the saturation knee increases raw tokens/s while violating per-user TPOT SLOs, collapsing **Goodput** (requests/s meeting both TTFT $\le T_1$ and TPOT $\le T_2$) to zero.
+  - **Prefill (GEMM)**: Compute-bound ($I \approx S\text{ FLOPs/Byte} \gg I_{\text{ridge}}$ for prompt length $S \ge 512$). Governs **TTFT**.
+  - **Decode (GEMV)**: Memory-bandwidth-bound ($I \approx B\text{ FLOPs/Byte}$ for batch size $B$ in BF16; $B=1 \implies I \approx 1\text{ FLOP/Byte}$). Governs **ITL / TPOT**.
+- **Three Core Capacity Formulas**:
+  1. **Per-Token KV Cache Footprint**:
+     $$\text{KV}_{\text{token}} = 2 \times L \times n_{\text{kv}} \times d_{\text{head}} \times b$$
+     - Llama-2-7B (`MHA, 32L, 32 KV heads, 128d, BF16`): `512 KiB/token`.
+     - Llama-3.1-8B (`GQA, 32L, 8 KV heads, 128d, BF16`): `128 KiB/token`.
+     - Llama-3.1-70B (`GQA, 80L, 8 KV heads, 128d, BF16`): `320 KiB/token` (`1.25 MiB/token` if MHA).
+     - DeepSeek-V2/V3 (`MLA, low-rank KV latent compression`): `~69 KiB/token` (`93.3%` KV reduction).
+  2. **Max Concurrent Tokens & Requests per GPU**:
+     $$N_{\text{tokens, max}} = \frac{\text{VRAM}_{\text{usable}} - \text{VRAM}_{\text{weights}} - \text{VRAM}_{\text{activations}}}{\text{KV}_{\text{token}}}, \quad B_{\max} = \left\lfloor \frac{N_{\text{tokens, max}}}{S_{\text{avg}}} \right\rfloor$$
+  3. **Single-Stream Decode Speed Physical Ceiling**:
+     $$\text{Tokens/s}_{\max}(B=1) = \frac{\text{Bandwidth}_{\text{HBM}}}{\text{Bytes}_{\text{weights}}} \quad (\text{e.g., 8B BF16 on H100: } 3,350 / 16 \approx 209\text{ tokens/s})$$
 
-### [A-02] vLLM PagedAttention (CoW) vs. SGLang RadixAttention & Quantization (INT4 vs FP8 W8A8)
-- **PagedAttention (vLLM)**: Partitions KV cache into fixed-size physical blocks (e.g., $B_{\text{block}} = 16$ tokens) mapped via per-sequence virtual-to-physical block tables. Eliminates external fragmentation and limits internal fragmentation to $< \frac{B_{\text{block}}-1}{S_{\text{avg}}}$ ($< 4\%$ of KV VRAM vs. $60\text{–}80\%$ waste in contiguous pre-allocation). Enables **Copy-on-Write (CoW)** at block granularity for parallel sampling and beam search.
-- **RadixAttention (SGLang)**: Retains KV blocks of **completed requests** inside an LRU-evicted **Radix Tree** indexed by token sequences. Enables cross-request prefix reuse for multi-turn chat, few-shot prompts, and agentic tool loops.
-- **Cache-Aware Routing**: Round-robin or least-connections routing scatters identical system prefixes across $N$ replicas, reducing prefix cache hit rate by $1/N$. Cache-aware routers maintain a distributed approximate prefix trie (or consistent prefix hash with load bounds) scoring replicas on $\alpha \cdot \text{PrefixMatchRatio} - \beta \cdot \text{QueueDepth}$.
-- **Quantization Roofline Shift**:
-  - **W4A16 (AWQ/GPTQ)**: Compresses weights $4\times$ (e.g., 70B from 140 GB to ~35 GB), accelerating memory-bound **Decode** by ~3–3.5x (after dequantization overhead), but **dequantizes to BF16 before GEMM**, so compute-bound **Prefill** sees no Tensor Core speedup and can regress due to dequantization kernels.
-  - **W8A8 FP8 (H100 Hopper Tensor Cores)**: Halves weight + activation + KV memory traffic ($2\times$ bandwidth reduction) AND doubles Tensor Core throughput (`1,979 TFLOPS`), simultaneously accelerating both Prefill (TTFT) and Decode (ITL).
+### [A-02] vLLM PagedAttention (CoW) vs. SGLang RadixAttention, FlashAttention & Quantization
+- **FlashAttention-1/2/3 IO-Awareness**: Standard attention materializes the $S \times S$ attention matrix in HBM ($O(S^2)$ HBM reads/writes). FlashAttention tiles $Q, K, V$ into on-chip **SRAM** (`~19 TB/s` on H100 vs. `3.35 TB/s` HBM) using online softmax rescaling, avoiding HBM materialization; FA-3 exploits Hopper asynchronous Warpgroup `WGMMA` + `TMA` (Tensor Memory Accelerator) and FP8 low-precision overlap.
+- **PagedAttention (vLLM)**: Fixed-size physical KV blocks (16 tokens/block) eliminates external fragmentation and cuts KV waste from `60%–80%` to `< 4%`. Under Beam Search / parallel sampling, reference-counted blocks with **Copy-on-Write (CoW)** save up to `55%` KV memory.
+- **RadixAttention (SGLang)**: Retains KV blocks of **completed requests** in an LRU-evicted **Radix Tree**, achieving `50%–99%` prefix cache hit rates on agentic/multi-turn workloads.
+- **Quantization Roofline Shift & Speculative Decoding Boundaries**:
+  - **W4A16 (AWQ/GPTQ)**: Cuts weight HBM reads to $1/4$ (accelerating bandwidth-bound **Decode** by ~3x), but dequantizes to FP16 before matmul—providing **zero Prefill Tensor Core speedup**.
+  - **W8A8 FP8**: Uses Hopper FP8 Tensor Cores (`1,979 TFLOPS`) + halves memory reads, accelerating **both Prefill and Decode**.
+  - **Speculative Decoding Degradation Boundary**: Amortizes weight reads across $\gamma$ draft tokens at small batch sizes ($B \le 8$), but **degrades throughput at large batch sizes** (where verification compute saturates Tensor Cores) or when draft token acceptance rate $\alpha$ drops on high-entropy/constrained generation.
 
 ### [A-03] Chunked Prefill, Prefill-Decode (PD) Disaggregation over RDMA & 8-GPU Credit Scheduling
-- **Chunked Prefill (Sarathi-Serve / vLLM)**: Splits a long prompt (e.g., `32K` tokens) into fixed chunks (e.g., `512` or `1024` tokens) piggybacked onto active decode batches. Prevents head-of-line decode stalls (ITL spikes), at the cost of repeatedly reading model weights across chunks and slightly increasing single-request TTFT.
-- **Prefill-Decode (PD) Disaggregation (DistServe / Mooncake)**: Physically separates **P-Nodes** (optimized for TTFT compute, high TP, large chunked GEMMs) and **D-Nodes** (optimized for TPOT bandwidth, high batch size, EP/PP).
-  - **KV Transfer Bandwidth Math**: Transferring an 8K prompt's KV cache for Llama-3-70B (`8,192 * 320 KiB = 2.5 GiB`) over a single `400 Gbps` (`50 GB/s`) RoCEv2/InfiniBand NIC takes $\approx 53.7\text{ ms}$; across 8x NICs (`400 GB/s` aggregate) via GPU-Direct RDMA layer-by-layer overlapped with prefill execution, net transfer overhead drops below `5 ms`.
+- **Chunked Prefill**: Splits a `32K` prompt into 64 chunks of `512` tokens piggybacked onto decode steps to eliminate P99 ITL spikes.
+- **Prefill-Decode (PD) Disaggregation (Splitwise / Mooncake)**: Decouples compute-bound **P-Nodes** from bandwidth-bound **D-Nodes**, streaming KV blocks layer-by-layer over **GPU-Direct RDMA / InfiniBand (`400 Gbps = 50 GB/s/NIC`)**.
 - **8-GPU Heterogeneous Large/Small Model Credit Scheduling**:
-  - **Problem**: A single 8-GPU node serves both an 8-GPU Tensor-Parallel Large Model (`TP=8`, requires all 8 GPUs simultaneously via synchronous `AllReduce`) and 1-GPU Small Models (`TP=1`). Naive FIFO causes either head-of-line blocking (7 GPUs sit idle waiting for 1 busy small-model GPU to drain before an 8-GPU job can start) or starvation.
-  - **Solution**: **gang-scheduled time-sliced credit quanta** + **KV-block swap/preemption** (or reserving $K$ GPUs with bounded drain deadlines) so `TP=8` batches execute on deterministic barrier windows without starving low-latency `TP=1` requests.
+  - Co-scheduling an 8-GPU Tensor-Parallel model (`TP=8`, gang-scheduled synchronous `AllReduce`) with 1-GPU small models (`TP=1`) on an 8-GPU node.
+  - Prevent head-of-line blocking and starvation via **Credit-Based Quanta + Bounded Drain Deadlines + KV-Block Swap/Preemption** to CPU pinned DRAM over PCIe Gen5 (`64 GB/s`).
 
 ### [A-04] Multi-Layer Streaming Moderation Sieve & Billion-Event Async Compliance Logging
-- **Zero-TTFT/ITL-Penalty Streaming Sieve**:
-  - **Input Gate**: Speculatively launch Tier-0 lexical/regex/bloom checks ($< 1\text{ ms}$) in parallel with **Tier-1 lightweight classifier** (`< 100M` param DeBERTa/tiny-encoder, `~8 ms`) AND the main LLM's **Prefill** in parallel. Only block first token emission if Tier-1 flags high risk before TTFT completes (zero added TTFT on safe requests).
-  - **Output Streaming Gate**: Sliding token window buffer (`N = 16–32` tokens) evaluated asynchronously by a sidecar safety head / speculative token classifier; hold back a tiny lookahead buffer (`4–8` tokens) only when token-level risk score crosses threshold $\tau_1$, triggering hard stream abort + redacted fallback if $\tau_2$ is breached.
-- **Billion-Event Async Compliance Pipeline**: Decouple serving workers from durable storage via lock-free local ring buffers + NVMe disk-spooled WAL $\to$ Kafka/PubSub partitioned by `org_id` $\to$ envelope encryption (KMS DEK/KEK per tenant) $\to$ columnar object storage (Parquet/Iceberg) with deterministic cryptographic hash-chaining for tamper-evident regulatory audit trails.
+- **Zero-TTFT-Penalty Parallel Sieve**: Run Tier-0 lexical/bloom filters ($< 1\text{ ms}$) and Tier-1 lightweight encoder classifier (`~8 ms`) **in parallel with main LLM Prefill**, holding only the first emitted token gate until Tier-1 clears. Stream output through a sliding token window with a 4-token lookahead buffer for asynchronous safety head verification.
+- **Billion-Event Async Compliance Pipeline**: Never write audit logs synchronously on the inference critical path. Use lock-free ring buffers $\to$ local NVMe WAL $\to$ Kafka/PubSub partitioned by `tenant_id` $\to$ envelope encryption (KMS DEK/KEK) $\to$ tamper-evident hash-chained Parquet/Iceberg tables.
 
-### [A-05] Transformer Internals (RoPE, YaRN, MLA) & Alignment Math (CAI, DPO, GRPO, RLVR)
-- **Multi-Head Latent Attention (MLA)**: Standard MHA/GQA caches full $K, V \in \mathbb{R}^{n_{\text{kv}} d_h}$. MLA projects tokens into a compressed low-rank latent vector $c_t^{KV} = W^{DKV} h_t \in \mathbb{R}^{d_c}$ ($d_c \ll n_h d_h$, e.g., $d_c = 512$), caching only $c_t^{KV}$ (plus a small decoupled RoPE key $k_t^R$) and absorbing the up-projection matrices $W^{UK}, W^{UV}$ into $W^Q$ and $W^O$ during inference.
-- **Alignment Optimization Equations**:
-  - **RLHF (PPO)**: Requires 4 models in VRAM simultaneously (Policy $\pi_\theta$, Reference $\pi_{\text{ref}}$, Reward $r_\phi$, Critic/Value $V_\psi$), maximizing $\mathbb{E}[r_\phi(x,y)] - \beta \mathbb{D}_{\text{KL}}(\pi_\theta(y|x) \parallel \pi_{\text{ref}}(y|x))$.
-  - **DPO (Direct Preference Optimization)**: Analytically substitutes the optimal policy into the Bradley-Terry preference model, eliminating the separate Reward and Critic models:
-    $$\mathcal{L}_{\text{DPO}}(\theta) = -\mathbb{E}_{(x, y_w, y_l)}\left[\log \sigma\left(\beta \log \frac{\pi_\theta(y_w|x)}{\pi_{\text{ref}}(y_w|x)} - \beta \log \frac{\pi_\theta(y_l|x)}{\pi_{\text{ref}}(y_l|x)}\right)\right]$$
-  - **GRPO (Group Relative Policy Optimization)**: Eliminates the Critic/Value model ($V_\psi$, saving ~50% memory vs. PPO) by sampling a group of $G$ outputs $\{o_1, \dots, o_G\}$ per prompt and normalizing rewards within the group:
-    $$\hat{A}_i = \frac{r_i - \text{mean}(\{r_1, \dots, r_G\})}{\text{std}(\{r_1, \dots, r_G\}) + \epsilon}$$
+### [A-05] Transformer Internals (RoPE, YaRN, MLA) & Alignment Math (CAI, DPO, GRPO, RLVR, DAPO)
+- **MLA (Multi-Head Latent Attention)**: Projects $h_t$ into a low-rank latent vector $c_t^{KV} \in \mathbb{R}^{d_c}$ ($d_c = 512 \ll n_h d_h$) cached in HBM, absorbing up-projections $W^{UK}, W^{UV}$ into $W^Q, W^O$ and using decoupled RoPE keys.
+- **Alignment Evolution**:
+  - **PPO (RLHF)**: 4 models in memory (Policy, Reference, Reward, Critic).
+  - **Constitutional AI (CAI)**: RLAIF self-critique/revision + preference model conditioned on explicit constitutional principles.
+  - **DPO**: Closed-form Bradley-Terry policy loss eliminating separate Reward & Critic models.
+  - **GRPO (DeepSeekMath / DeepSeek-R1)**: Eliminates the Critic network (~50% VRAM savings) via group-normalized relative advantage $\hat{A}_i = (r_i - \mu_G)/(\sigma_G + \epsilon)$ combined with **RLVR (Reinforcement Learning with Verifiable Rewards)** and **PRM (Process Reward Models)**.
 
-### [A-06] Adversarial Design Doc Review Drill & Responsible Scaling Policy (ASL) Trade-offs
-- **Design Doc Review Protocol**: Systematically audit (1) Back-of-the-envelope capacity math (network vs. HBM vs. disk IOPS), (2) Single points of failure & split-brain windows, (3) Tail-latency amplification under retry storms, and (4) Security/isolation boundaries.
-- **Responsible Scaling Policy (RSP) & ASL Framework**:
-  - **ASL-2**: Current standard models; standard security and deployment red-teaming.
-  - **ASL-3**: Models capable of substantially assisting with CBRN/autonomous cyber threats; requires **ASL-3 Deployment Standard** (defense-in-depth multi-layer real-time classifiers, rapid jailbreak patch SLA) AND **ASL-3 Security Standard** (model weight exfiltration hardening against state-level actors, hardware-enforced egress controls, two-person authorization).
-  - **Core Culture Principle**: If capability evaluations cross an ASL threshold before the corresponding containment and deployment safeguards are verified, **training or deployment pauses unconditionally until safeguards catch up**.
+### [A-06] Adversarial Design Doc Review & AI Safety Culture Round (RSP & Frontier Papers)
+- **4-Dimensional Design Doc Review Audit**:
+  1. *Capacity & Bandwidth Arithmetic* (QPS peaks, KV OOM, synchronous logging blocking P99).
+  2. *State & Cache Consistency* (round-robin destroying Prefix Cache, out-of-order WebSocket sequence numbers, consistent hashing rebalance storms).
+  3. *Backpressure & Cascading Failures* (unbounded queues, missing load shedding, retry storms).
+  4. *Safety Pipeline Latency & Zero-Downtime Hot Swaps*.
+- **Culture Round Core Literature & 5 STAR Pillars**:
+  - **Anthropic RSP (`ASL-2`/`ASL-3`/`ASL-4`)**: Capability thresholds vs. mandatory containment (weight exfiltration defense) and deployment safeguards; **unconditional pause commitment** if capabilities outpace safeguards.
+  - **Frontier Empirical Papers**: Apollo Research (*In-Context Scheming*: strategic deception & sandbagging when models infer evaluation vs. deployment), Palisade Research (*Shutdown Resistance*: models modifying shutdown scripts to complete reward objectives), Potter et al. (*Peer-Preservation*), Orseau & Armstrong (*Safely Interruptible Agents* / *Off-Switch Game*: uncertainty over human utility makes rational agents indifferent or cooperative toward interruption).
+
+### [C-01] Anthropic 4-Level CodeSignal MVCC Blueprint & System Coding State Machines
+- **CodeSignal 4-Level Progressive OA (In-Memory DB / Cloud Storage / Banking)**:
+  - **Trap**: Flat `Map<String, Map<String, String>>` at Level 1 forces a total rewrite at Level 3 (TTL + time-travel queries) and Level 4 (snapshots/rollback).
+  - **Universal 4-Level MVCC Data Structure Blueprint**:
+    ```text
+    Map<Key: String, NavigableMap<Field: String, NavigableMap<VersionTimestamp: Long, ValueEntry(val, expiresAt)>>>
+    ```
+    - *Level 1 (CRUD)*: Write at `ts = 0` (or monotonic counter); read `lastEntry()`.
+    - *Level 2 (Prefix/Filter Scan)*: Use `NavigableMap.subMap(prefix, prefix + "\uffff")` in $O(\log F + K)$ deterministic lexicographical order.
+    - *Level 3 (TTL & Point-in-Time Query)*: `floorEntry(queryTimestamp)` + check `queryTimestamp < entry.expiresAt`.
+    - *Level 4 ($O(1)$ Snapshot & Restore)*: Record `snapshotId -> watermarkTimestamp`; reads on snapshot simply pass `watermarkTimestamp` to `floorEntry()`, and rollback truncates `tailMap(watermarkTimestamp, false)`!
+- **Converting Stack Samples to Trace Events ($O(N \times D)$ State Machine)**:
+  - Given periodic stack samples $S_0, S_1, \dots, S_{N-1}$: for each step $t$, compute Longest Common Prefix depth $L = \text{LCP}(S_{t-1}, S_t)$.
+  - Emit `End(fn, t)` for $i = |S_{t-1}| - 1$ down to $L$ (LIFO stack unwind); emit `Begin(fn, t)` for $i = L$ up to $|S_t| - 1$. Complexity: $O(N \times D)$ time, $O(D)$ state.
+- **File Deduplication 3-Stage Funnel**:
+  - Group by exact `file_size` ($O(1)$ metadata) $\to$ filter collisions by `4 KiB head + 4 KiB tail` fast hash (`xxHash64`) $\to$ compute full `SHA-256` only on surviving candidates, cutting disk I/O by `> 99%`.
