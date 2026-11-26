@@ -18,9 +18,10 @@
 
 ```text
 learnant/
-├── AGENTS.md                                  # 常驻主教练协议：主动破题立靶 + 先预测后验证 + 四维透镜（<55 行）
+├── AGENTS.md                                  # 常驻主教练协议：主动立靶 + 先预测后验证 + 过关自动同步 GitHub（<55 行）
 ├── ROADMAP.md                                 # 四阶段 12 关主动领练计划、当前 [>] 游标与待回访盲区队列
-├── TASTE_NOTES.md                             # 真实反模式与预测偏差账本（已收录三条重构与设计教训）
+├── STUDY_NOTES.md                             # 已学关卡核心物理图景与实战拍板口诀归档（随闯关自动沉淀并推送）
+├── TASTE_NOTES.md                             # 真实反模式与预测偏差账本（专记“原以为 → 实际上”的踩坑反转）
 ├── README.md                                  # 项目演进说明与极简开练指南
 ├── docs/
 │   └── SYSTEMS_INTUITION.md                   # 零公式 AI 基建、Agent Harness 与分布式定性直觉速查卡片
